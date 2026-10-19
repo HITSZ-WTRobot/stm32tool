@@ -2,7 +2,7 @@ use crate::cli::UpdateArgs;
 use anyhow::{Context, anyhow, bail};
 use dialoguer::Confirm;
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -22,6 +22,13 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 struct Release {
     tag_name: String,
     assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseVersion {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,7 +116,24 @@ pub fn run(args: UpdateArgs) -> anyhow::Result<()> {
 /// Queries the GitHub API for the newest release of this repository.
 fn fetch_latest_release() -> anyhow::Result<Release> {
     info!("Checking the latest stm32tool release");
-    let mut response = http_agent()
+    fetch_release(DOWNLOAD_TIMEOUT)
+}
+
+/// Automatic checks only need version metadata, not download assets.
+pub(crate) fn latest_stable_version(timeout: Duration) -> anyhow::Result<Version> {
+    stable_version(fetch_release(timeout)?)
+}
+
+fn stable_version(release: ReleaseVersion) -> anyhow::Result<Version> {
+    let version = parse_tag_version(&release.tag_name)?;
+    if release.draft || release.prerelease || !version.pre.is_empty() {
+        bail!("Latest release is not a stable published version");
+    }
+    Ok(version)
+}
+
+fn fetch_release<T: DeserializeOwned>(timeout: Duration) -> anyhow::Result<T> {
+    let mut response = http_agent(timeout)
         .get(RELEASE_API_URL)
         .header("Accept", "application/vnd.github+json")
         .call()
@@ -119,17 +143,17 @@ fn fetch_latest_release() -> anyhow::Result<Release> {
         .body_mut()
         .read_to_string()
         .context("Failed to read the GitHub release response")?;
-    debug!(bytes = body.len(), "Fetched release metadata");
+    // Deserializing only the requested fields avoids allocating asset metadata for checks.
 
     serde_json::from_str(&body).context("Failed to parse the GitHub release response")
 }
 
-/// GitHub requires a `User-Agent`; the timeout bounds a stalled download.
-fn http_agent() -> ureq::Agent {
+/// GitHub requires a `User-Agent`; callers bound the complete request separately.
+fn http_agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .user_agent(concat!("stm32tool/", env!("CARGO_PKG_VERSION")))
-            .timeout_global(Some(DOWNLOAD_TIMEOUT))
+            .timeout_global(Some(timeout))
             .build(),
     )
 }
@@ -140,7 +164,7 @@ fn download_asset(
     target: &Path,
     expected_digest: &str,
 ) -> anyhow::Result<()> {
-    let mut response = http_agent()
+    let mut response = http_agent(DOWNLOAD_TIMEOUT)
         .get(&asset.browser_download_url)
         .call()
         .with_context(|| format!("Failed to download {}", asset.browser_download_url))?;
@@ -299,7 +323,10 @@ fn replace_binary(temp: &Path, exe: &Path) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{asset_name, is_dev_build_path, parse_sha256_digest, parse_tag_version};
+    use super::{
+        ReleaseVersion, asset_name, is_dev_build_path, parse_sha256_digest, parse_tag_version,
+        stable_version,
+    };
     use semver::Version;
     use std::path::Path;
 
@@ -327,6 +354,34 @@ mod tests {
     fn orders_fix_releases_below_their_base_version() {
         assert!(parse_tag_version("v0.3.1").unwrap() > Version::new(0, 3, 0));
         assert!(parse_tag_version("v0.3.0-fix1").unwrap() < Version::new(0, 3, 0));
+    }
+
+    #[test]
+    fn automatic_checks_reject_unpublished_and_prerelease_versions() {
+        for (tag, draft, prerelease) in [
+            ("v1.2.3", true, false),
+            ("v1.2.3", false, true),
+            ("v1.2.3-rc.1", false, false),
+            ("nightly", false, false),
+        ] {
+            assert!(
+                stable_version(ReleaseVersion {
+                    tag_name: tag.to_owned(),
+                    draft,
+                    prerelease,
+                })
+                .is_err()
+            );
+        }
+        assert_eq!(
+            stable_version(ReleaseVersion {
+                tag_name: "v1.2.3".to_owned(),
+                draft: false,
+                prerelease: false,
+            })
+            .unwrap(),
+            Version::new(1, 2, 3)
+        );
     }
 
     #[test]

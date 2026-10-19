@@ -58,6 +58,11 @@ description: Use when an agent needs to operate the compiled `stm32tool` CLI to 
 - Use `stm32tool update` to confirm interactively, or `stm32tool update --yes` in non-interactive sessions.
 - Expect `update` to refuse when the running binary lives in a Cargo `target/` directory; tell the user to install a release build instead.
 - Expect `update` to report "up to date" without downloading when the local build is newer than the newest published release.
+- Automatic checks start before project commands with all standard streams attached to terminals and no `CI` variable. A detached worker uses a 3-second total network timeout; the project command never waits for the network. Only a successfully fetched and persisted stable result starts the rolling 24-hour interval, even if there is no newer version. Failed checks leave prior successful state unchanged and can retry on the next eligible command.
+- At command end, a completed newer stable result is reported immediately from cache, once per version on stderr. If the check is unfinished, the detached worker continues after the CLI exits and its result can be reported at a later command end. Automatic checks never install or download releases, and failures remain silent without changing the project command's exit status.
+- Use `stm32tool update --auto-check off` / `on` / `status` to manage the user-level setting without network access. Do not combine `--auto-check` with `--check` or `--yes`.
+- Global `--no-update-check` skips automatic work for one invocation. The presence of `STM32TOOL_NO_UPDATE_CHECK` also disables it, even if empty. Explicit `update --check` is unaffected. Redirected streams also suppress automatic checks.
+- Automatic-check state is stored in user config/cache directories, never in the project. Missing user directories or malformed configuration disable automatic checks silently; explicit configuration commands report errors.
 
 ### Troubleshoot
 

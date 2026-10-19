@@ -31,6 +31,32 @@
 - 头文件按 STM32H723VET6 使用的 `STM32H723xx_FLASH.ld` section 名称生成，不修改链接脚本。
 - 模板注释保留 `.data/.bss` 位于 DTCMRAM 的使用场景；仓库当前 H723 内存配置将 `RAM` 标为默认数据区，实际放置应以项目链接脚本为准。
 
+## 自动检查更新
+
+默认启用，但不等待 GitHub：当 stdin、stdout、stderr 都连接终端、未设置 `CI` 时，在 `init`、`create`、`generate`、`purge` 开始执行前按需启动后台检查，命令结束时读取结果。帮助、显式 `update` 命令和重定向场景不会触发自动检查。
+
+- 后台进程查询 GitHub 最新正式 Release，网络请求总超时 3 秒；主命令不等待网络。只有成功获取并保存版本结果后，滚动 24 小时内才不再自动检查；没有新版本也视为检查成功。连接失败、响应无效或结果保存失败不记录成功时间，下次符合条件的命令可以再次检查。错误静默处理，不改变项目命令的退出码。
+- 命令结束时若已获取到更高正式版本，立即在 stderr 提示，每个更高版本只提示一次；检查尚未完成时不等待、不终止后台进程，结果可在之后符合条件的命令结束时提示。不打断交互，不自动下载或安装；手动运行 `stm32tool update` 才更新。
+- 只查询公开版本信息，不发送工程路径或 MCU 配置，沿用 HTTP 客户端的环境代理设置。
+- 限频依据最近一次成功检查；旧缓存中的尝试时间不会当作成功时间，已有版本结果仍可用于提醒。
+
+```sh
+stm32tool update --auto-check off     # 永久关闭，仅修改本地用户配置
+stm32tool update --auto-check on      # 重新启用
+stm32tool update --auto-check status  # 查看保存的设置及环境变量覆盖状态
+stm32tool --no-update-check init      # 仅本次关闭，也可放在子命令后
+```
+
+设置环境变量 `STM32TOOL_NO_UPDATE_CHECK=1` 也可关闭自动检查；该变量只要存在就生效，包括空值。自动检查的开关不影响显式 `stm32tool update --check`。`--auto-check` 不能与 `--check` 或 `--yes` 同用，配置命令不联网。
+
+用户状态不写入工程目录：
+
+- Linux：配置为 `$XDG_CONFIG_HOME/stm32tool/update-check.json`，缓存目录为 `$XDG_CACHE_HOME/stm32tool/`；未设置有效绝对路径时分别回退到 `$HOME/.config`、`$HOME/.cache`。
+- Windows：配置为 `%APPDATA%\stm32tool\update-check.json`，缓存目录为 `%LOCALAPPDATA%\stm32tool\`。
+- 无法找到有效绝对用户目录、配置损坏或状态读写失败时，自动检查静默跳过；显式配置命令会报告错误。损坏配置可用 `--auto-check on` / `off` 重写。
+
+从源码构建需要 Rust 1.89 或更高版本，以使用标准库的跨平台非阻塞文件锁。
+
 ## Help
 
 ```
@@ -47,6 +73,11 @@ Commands:
   help      Print this message or the help of the given subcommand(s)
 
 Options:
-  -v, --verbose  输出调试信息，包括外部命令的 stdout/stderr
-  -h, --help     Print help
+  -v, --verbose          输出调试信息，包括外部命令的 stdout/stderr
+      --no-update-check  仅本次禁用自动更新检查，不影响 update --check
+  -h, --help             Print help
+
+项目命令开始时在后台检查更新，结束时提示已获取的新版本；未完成的检查继续后台运行。
+成功检查后 24 小时内不再检查，失败可在下次命令重试；不自动安装。
+永久关闭：stm32tool update --auto-check off
 ```

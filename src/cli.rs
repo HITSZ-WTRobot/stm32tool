@@ -3,10 +3,17 @@ use clap::{Parser, Subcommand};
 #[derive(Parser, Debug)]
 #[command(name = "stm32-project-tool")]
 #[command(about = "STM32 CMake project helper tool", long_about = None)]
+#[command(
+    after_help = "项目命令开始时在后台检查更新，结束时提示已获取的新版本；未完成的检查继续后台运行。\n成功检查后 24 小时内不再检查，失败可在下次命令重试；不自动安装。\n永久关闭：stm32tool update --auto-check off"
+)]
 pub struct Cli {
     /// 输出调试信息，包括外部命令的 stdout/stderr
     #[arg(short, long, global = true, default_value_t = false)]
     pub verbose: bool,
+
+    /// 仅本次禁用自动更新检查，不影响 update --check
+    #[arg(long, global = true)]
+    pub no_update_check: bool,
 
     #[command(subcommand)]
     pub command: Commands,
@@ -36,6 +43,9 @@ pub enum Commands {
 
     /// 更新 stm32tool 到最新版本
     Update(UpdateArgs),
+
+    #[command(name = "__check-update", hide = true)]
+    CheckUpdate,
 }
 
 #[derive(Parser, Debug)]
@@ -73,6 +83,13 @@ pub struct InitArgs {
     pub force: bool,
 }
 
+#[derive(clap::ValueEnum, Clone, Copy, Debug)]
+pub enum AutoCheckMode {
+    On,
+    Off,
+    Status,
+}
+
 #[derive(Parser, Debug)]
 pub struct UpdateArgs {
     /// 跳过确认，直接下载并替换当前可执行文件
@@ -82,6 +99,10 @@ pub struct UpdateArgs {
     /// 只检查是否有新版本，不下载
     #[arg(long, default_value_t = false)]
     pub check: bool,
+
+    /// 管理自动更新检查（不自动安装）；永久关闭：update --auto-check off
+    #[arg(long, value_enum, conflicts_with_all = ["yes", "check"])]
+    pub auto_check: Option<AutoCheckMode>,
 }
 
 #[cfg(test)]
@@ -102,6 +123,65 @@ mod tests {
 
         assert!(cli.verbose);
         assert!(matches!(cli.command, Commands::Purge));
+    }
+
+    #[test]
+    fn parses_no_update_check_before_and_after_subcommand() {
+        for argv in [
+            ["stm32tool", "--no-update-check", "purge"],
+            ["stm32tool", "purge", "--no-update-check"],
+        ] {
+            let cli = Cli::try_parse_from(argv).unwrap();
+
+            assert!(cli.no_update_check);
+            assert!(matches!(cli.command, Commands::Purge));
+        }
+    }
+
+    #[test]
+    fn parses_auto_check_modes() {
+        for mode in ["on", "off", "status"] {
+            let cli = Cli::try_parse_from(["stm32tool", "update", "--auto-check", mode]).unwrap();
+
+            let Commands::Update(args) = cli.command else {
+                panic!("expected update command");
+            };
+            assert!(matches!(
+                (mode, args.auto_check),
+                ("on", Some(AutoCheckMode::On))
+                    | ("off", Some(AutoCheckMode::Off))
+                    | ("status", Some(AutoCheckMode::Status))
+            ));
+        }
+    }
+
+    #[test]
+    fn auto_check_conflicts_with_explicit_update_actions() {
+        for mode in ["on", "off", "status"] {
+            for action in ["--yes", "--check"] {
+                let error =
+                    Cli::try_parse_from(["stm32tool", "update", "--auto-check", mode, action])
+                        .unwrap_err();
+
+                assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+            }
+        }
+    }
+
+    #[test]
+    fn no_update_check_allows_explicit_update_check() {
+        for argv in [
+            ["stm32tool", "--no-update-check", "update", "--check"],
+            ["stm32tool", "update", "--check", "--no-update-check"],
+        ] {
+            let cli = Cli::try_parse_from(argv).unwrap();
+
+            assert!(cli.no_update_check);
+            let Commands::Update(args) = cli.command else {
+                panic!("expected update command");
+            };
+            assert!(args.check);
+        }
     }
 
     fn create_args(extra: &[&str]) -> CreateArgs {

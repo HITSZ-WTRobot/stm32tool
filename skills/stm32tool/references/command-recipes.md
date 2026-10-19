@@ -45,6 +45,11 @@
 - Use `stm32tool update --check` when the user only wants to know whether a newer release exists.
 - Use `stm32tool update --yes` in agent sessions, because the interactive prompt requires a TTY.
 - Only Windows and Linux release assets exist; other platforms must update manually.
+- Automatic checks start before project commands with stdin/stdout/stderr all attached to terminals and no `CI` environment variable. They use a detached worker with a 3-second total network timeout and never wait for the network in the parent. Only a successfully fetched and persisted stable result starts a rolling 24-hour cooldown, including successful checks that find no new version. Failed attempts preserve any prior successful result and can retry on the next eligible command; old cached attempt times are not treated as successful checks.
+- At command end, a completed newer stable result is reported from cache immediately, once per release, on stderr. An unfinished detached check continues after the CLI exits, with its result available to a later command. Automatic checks never download or install anything; failures remain silent and do not change the project command's exit status.
+- Use `stm32tool update --auto-check off` to persistently disable automatic checks, `on` to re-enable, and `status` to inspect the saved setting and environment override. These commands are local-only and cannot be combined with `--check` or `--yes`.
+- Use global `--no-update-check` for one invocation, or set `STM32TOOL_NO_UPDATE_CHECK=1` for the environment. Presence of that variable, even with an empty value, disables automatic checks. Explicit `update --check` is unaffected by automatic-check settings.
+- Configuration/cache live under the absolute XDG config/cache roots (falling back to `$HOME/.config` and `$HOME/.cache`) on Linux, and `%APPDATA%` / `%LOCALAPPDATA%` on Windows, in `stm32tool/`. No project-directory fallback is used; unavailable user state or malformed configuration suppresses automatic checks.
 
 ## Expected Side Effects
 
@@ -53,3 +58,4 @@
 - `generate`: emits the C++20 compatibility warning and reruns STM32CubeMX code generation with the CMake toolchain; it does not apply `init` patches.
 - `purge`: deletes ignored files and directories from the repository. Because `.ld` scripts and `cmake/gcc-arm-none-eabi.cmake` are tracked, they are not removed.
 - `update`: replaces the running `stm32tool` executable with the newest published release for the current platform, after verifying its sha256 digest. It refuses to touch binaries under a Cargo `target/` directory.
+- Automatic update checks: may start a short-lived metadata-only subprocess before interactive project commands, write user-level success/notification cache files, and report completed results at command end; no project files are changed by this feature.
