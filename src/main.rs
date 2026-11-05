@@ -1,3 +1,4 @@
+mod boards;
 mod cli;
 mod commands;
 mod configs;

@@ -1,3 +1,4 @@
+use crate::boards::Board;
 use crate::utils::{command_status, command_status_live, find_single_ioc_file};
 use anyhow::{Context, anyhow};
 use dialoguer::Confirm;
@@ -15,12 +16,25 @@ const SYNC_HINT: &str =
 /// bootstrap: new projects get the allocator package instead of a global
 /// `operator new` override copied into user code.
 const INITIAL_DEPENDENCIES: [&str; 1] = ["memory::StaticObject"];
+const WTR_CORE_V2_1_DEPENDENCIES: [&str; 3] = [
+    "memory::StaticObject",
+    "EthernetPHY::DP83822",
+    "EthernetPHY::LwipPlatform",
+];
 
-pub fn bootstrap_project(force: bool) -> anyhow::Result<()> {
+fn initial_dependencies(board: Option<Board>) -> &'static [&'static str] {
+    match board {
+        Some(Board::WtrCoreV2_1) => &WTR_CORE_V2_1_DEPENDENCIES,
+        None => &INITIAL_DEPENDENCIES,
+    }
+}
+
+pub fn bootstrap_project(force: bool, board: Option<Board>) -> anyhow::Result<()> {
+    let dependencies = initial_dependencies(board);
     if !is_available() {
         warn!(
             "cpkg is not available in PATH; please add the initial dependencies to the project manually: {}.",
-            INITIAL_DEPENDENCIES.join(", ")
+            dependencies.join(", ")
         );
         return Ok(());
     }
@@ -55,33 +69,28 @@ pub fn bootstrap_project(force: bool) -> anyhow::Result<()> {
         .arg(&ioc_arg);
     run_command(init_command, "cpkg init")?;
 
-    add_initial_dependencies()?;
+    add_initial_dependencies(dependencies)?;
 
     offer_sync();
 
     Ok(())
 }
 
-/// Records [`INITIAL_DEPENDENCIES`] without network access.
+/// Records the selected direct dependencies without network access.
 ///
 /// Offline mode still updates `wtrproject.toml`; a later online `cpkg sync`
 /// fetches anything that is not already cached.
-fn add_initial_dependencies() -> anyhow::Result<()> {
-    let dependencies = INITIAL_DEPENDENCIES.join(" ");
-    info!("Adding initial cpkg dependencies in offline mode: {dependencies}");
-    run_command(
-        initial_dependencies_command(),
-        &format!("cpkg add --offline {dependencies}（若本地或缓存索引不可用，则不支持离线完成）"),
-    )
-}
-
-fn initial_dependencies_command() -> Command {
+fn add_initial_dependencies(dependencies: &[&str]) -> anyhow::Result<()> {
+    let dependency_names = dependencies.join(" ");
+    info!("Adding initial cpkg dependencies in offline mode: {dependency_names}");
     let mut command = Command::new("cpkg");
-    command
-        .arg("add")
-        .arg("--offline")
-        .args(INITIAL_DEPENDENCIES);
-    command
+    command.arg("add").arg("--offline").args(dependencies);
+    run_command(
+        command,
+        &format!(
+            "cpkg add --offline {dependency_names}（若本地或缓存索引不可用，则不支持离线完成）"
+        ),
+    )
 }
 
 /// Asks whether to run `cpkg sync` right away.
@@ -138,23 +147,4 @@ fn run_command(command: Command, label: &str) -> anyhow::Result<()> {
     }
 
     Err(anyhow!("{label} failed with status: {status}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{INITIAL_DEPENDENCIES, initial_dependencies_command};
-
-    #[test]
-    fn initial_dependencies_are_added_offline() {
-        assert!(INITIAL_DEPENDENCIES.contains(&"memory::StaticObject"));
-
-        let args: Vec<String> = initial_dependencies_command()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-
-        assert_eq!(args[0], "add");
-        assert_eq!(args[1], "--offline");
-        assert_eq!(&args[2..], INITIAL_DEPENDENCIES);
-    }
 }

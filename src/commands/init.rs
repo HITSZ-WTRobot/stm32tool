@@ -1,3 +1,4 @@
+use crate::boards::Board;
 use crate::cli::InitArgs;
 use crate::cpkg;
 use crate::gitignore::generate_gitignore;
@@ -22,6 +23,7 @@ const USER_CODE_DIRECTORIES: [&str; 1] = ["UserCode"];
 
 pub fn run(args: InitArgs) -> anyhow::Result<()> {
     debug!(?args, "Running init command");
+    let board = Board::load()?;
     let ctx = init_context();
     debug!(?ctx, "Prepared init context");
 
@@ -36,10 +38,16 @@ pub fn run(args: InitArgs) -> anyhow::Result<()> {
 
     if !args.skip_generate_user_code {
         generate_user_code_layout(&ctx, args.force)?;
+        if let Some(board) = board {
+            board.generate_user_code(args.force)?;
+        }
     }
 
     initializers::init_cmake()?;
-    cpkg::bootstrap_project(args.force)?;
+    if let Some(board) = board {
+        board.patch_generated_files()?;
+    }
+    cpkg::bootstrap_project(args.force, board)?;
 
     create_initial_commit();
 

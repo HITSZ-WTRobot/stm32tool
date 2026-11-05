@@ -32,6 +32,7 @@ struct WindowsCubeMxInstallation {
 }
 
 pub fn generate_code() -> Result<()> {
+    let board = crate::boards::Board::load()?;
     let ioc_file = find_single_ioc_file().map_err(|error| {
         warn!("{error}");
         error
@@ -46,7 +47,11 @@ pub fn generate_code() -> Result<()> {
     writeln!(script, "project generate")?;
     write!(script, "exit")?;
 
-    run_script(script)
+    run_script(script)?;
+    if let Some(board) = board {
+        board.patch_generated_files()?;
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]

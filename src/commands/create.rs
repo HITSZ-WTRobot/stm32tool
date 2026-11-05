@@ -12,6 +12,20 @@ pub fn run(args: CreateArgs) -> anyhow::Result<()> {
     if args.run_init {
         warn!("--run-init 已默认启用，无需再指定；如需跳过初始化请使用 --skip-init");
     }
+    let creators = all();
+    let items: Vec<&str> = creators.iter().map(|creator| creator.name()).collect();
+    debug!(choices = ?items, "Available MCU and Board creators");
+
+    let chosen = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt("Choose MCU or Board")
+        .items(&items)
+        .interact()?;
+    debug!(
+        index = chosen,
+        preset = items[chosen],
+        "Selected project creator"
+    );
+
     let path = Path::new(&args.project_name);
     if path.exists() {
         debug!(path = %path.display(), "Project directory already exists");
@@ -35,15 +49,6 @@ pub fn run(args: CreateArgs) -> anyhow::Result<()> {
 
     let current_dir = env::current_dir()?;
     debug!(cwd = %current_dir.display(), "Switched current directory");
-    let mcus = all();
-    let items: Vec<&str> = mcus.iter().map(|creator| creator.name()).collect();
-    debug!(choices = ?items, "Available MCU creators");
-
-    let chosen = Select::with_theme(&ColorfulTheme::default())
-        .with_prompt("Choose MCU")
-        .items(&items)
-        .interact()?;
-    debug!(index = chosen, mcu = items[chosen], "Selected MCU creator");
 
     let project_dir = current_dir.to_string_lossy().to_string();
     let ioc_file_path = current_dir
@@ -59,7 +64,7 @@ pub fn run(args: CreateArgs) -> anyhow::Result<()> {
     debug!(?ctx, "Prepared create context");
 
     info!("Using toolchain CMake");
-    mcus[chosen].run(&ctx)?;
+    creators[chosen].run(&ctx)?;
 
     if args.skip_init {
         debug!("Skipping init process because --skip-init was provided");

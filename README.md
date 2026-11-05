@@ -16,10 +16,10 @@
 ## 生成结果
 
 - 默认生成 C++20 的 STM32CubeMX CMake 工作区，并启用 `C CXX ASM` 语言；重新 `init` 时会将旧的 C++17 默认配置提升为 C++20。
-- 初始化 CMake 配置及执行 `generate` 时输出兼容性 warning：`stm32tool defaults to C++20; ensure your compiler and dependencies support C++20.`。`generate` 仍只调用 CubeMX，生成后使用 `init` 应用 C++20 默认配置。
-- `UserCode/` 默认生成 `app.cpp`；仅当项目唯一 `.ioc` 文件声明 `Mcu.CPN=STM32H723VET6` 时，另生成 `memory.hpp`，不按 H7 系列或 `Mcu.Name=STM32H723VETx` 通配名称判断。
-- 工具内部维护初始依赖表，默认依赖为 `memory::StaticObject`；若环境中存在 `cpkg`，初始化时会静默调用 `cpkg init` 与 `cpkg add --offline memory::StaticObject`，并在根 `CMakeLists.txt` 中接入 `cmake/wtr_modules.cmake`；随后会询问是否立即执行 `cpkg sync`，在非交互环境（stderr 未连接终端）下跳过询问并提示手动执行。
-- 若环境中缺少 `cpkg`，工具会继续初始化，但需要手动将初始依赖表中的包（默认 `memory::StaticObject`）加入项目。
+- 初始化 CMake 配置及执行 `generate` 时输出兼容性 warning：`stm32tool defaults to C++20; ensure your compiler and dependencies support C++20.`。`generate` 调用 CubeMX，并为已记录的 Board 恢复下述链接布局和 CMake 栈补丁块；它不初始化 UserCode、依赖或通用 CMake 配置，生成后使用 `init` 应用 C++20 默认配置。
+- `UserCode/` 默认生成 `app.cpp`；仅当项目唯一 `.ioc` 文件声明 `Mcu.CPN=STM32H723VET6` 时，另生成 `memory.hpp`，不按 H7 系列或 `Mcu.Name=STM32H723VETx` 通配名称判断。显式选择 WTR-CoreV2.1 Board 时，还会生成 Ethernet 文件并补丁现有 `app.cpp`，详见下文。
+- 工具内部维护初始依赖表，默认依赖为 `memory::StaticObject`；仅 WTR-CoreV2.1 Board 另加 `EthernetPHY::DP83822` 与 `EthernetPHY::LwipPlatform`。若环境中存在 `cpkg`，初始化时会静默调用 `cpkg init` 与 `cpkg add --offline <初始依赖列表>`，并在根 `CMakeLists.txt` 中接入 `cmake/wtr_modules.cmake`；随后会询问是否立即执行 `cpkg sync`，在非交互环境（stderr 未连接终端）下跳过询问并提示手动执行。
+- 若环境中缺少 `cpkg`，工具会继续初始化，但需要手动将上述对应预设的初始依赖加入项目。
 - 默认 `.gitignore` 不忽略 `.ld` 链接脚本，忽略 CubeMX 生成的 `cmake/stm32cubemx/`；`cmake/gcc-arm-none-eabi.cmake` 保持跟踪，并在 `init` 时把 C/C++ 的 Debug 优化档由 `-O0 -g3` 改写为 `-O2 -g3`。已有 `.gitignore` 保持不变，只有 `init --force` 才会按新默认规则重写。
 
 ### STM32H723VET6 内存段头文件
@@ -28,8 +28,44 @@
 
 - 默认 `create` 和直接 `init` 都会为 STM32H723VET6 生成；其他芯片不生成。`--skip-generate-user-code` 同时跳过源文件和头文件，已有文件仅在 `--force` 时覆盖。
 - 宏仅设置 section，适用于全局或 static 变量；专用段首次读取前须显式写入，DMA 可达性、Cache 一致性和备份 RAM 供电由调用方处理。
-- 头文件按 STM32H723VET6 使用的 `STM32H723xx_FLASH.ld` section 名称生成，不修改链接脚本。
+- 头文件按 STM32H723VET6 使用的 `STM32H723xx_FLASH.ld` section 名称生成；生成此头文件本身不修改链接脚本。下述 WTR-CoreV2.1 Board 有独立的链接布局补丁，普通 MCU 预设不应用该补丁。
 - 模板注释保留 `.data/.bss` 位于 DTCMRAM 的使用场景；仓库当前 H723 内存配置将 `RAM` 标为默认数据区，实际放置应以项目链接脚本为准。
+
+### WTR-CoreV2.1 Board
+
+交互选择示例（Board 与三个 MCU 预设同级，不属于 STM32H723VETx 子菜单）：
+
+```text
+Choose MCU or Board
+  STM32F407VETx
+  STM32G474CBTx
+  STM32H723VETx
+> WTR-CoreV2.1 (Board)
+```
+
+`create` 在 MCU 预设之外提供第四个同级选项 `WTR-CoreV2.1 (Board)`。普通使用方式：
+
+```sh
+stm32tool create MyCore
+# 在交互列表中选择 WTR-CoreV2.1 (Board)，默认继续执行 init
+cd MyCore
+cpkg sync                 # 若 init 中未执行同步
+stm32tool generate        # 修改 .ioc 后重新生成
+```
+
+- Board 使用内嵌的完整 `.ioc`，仅将 `ProjectManager.ProjectName` 与 `ProjectManager.ProjectFileName` 改为目标项目名称，不重新拼装 MCU 配置。
+- 工程根目录写入并应跟踪 `stm32tool.toml`，显式记录 Board 身份；`init` 与 `generate` 读取此元数据。仅检测到 STM32H723VET6 不会推断工程属于 Board，普通 MCU 预设的行为不变。
+
+```toml
+version = 1
+board = "WTR-CoreV2.1"
+```
+
+- `init` 为 Board 生成 `UserCode/eth/msp.cpp`、`eth.cpp`、`eth.hpp`，已有这三个文件时默认保留，只有 `--force` 才覆盖。同时在现有 `UserCode/app.cpp` 中加入 `eth/eth.hpp`、`gpio_driver.hpp`，在 `extern "C"` 的 `Init` 中、`osThreadExit()` 前调用 `ETH_Init()`，并添加全局 C 链接的 `HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)`，转发至 `bsp::gpio::DispatchExtiInterrupt(GPIO_Pin)`。重复初始化不重复插入；回调冲突或无法识别的 app 布局会附带上下文报错，不另造重复定义。
+- Board 会修改确切的 `STM32H723xx_FLASH.ld`：在 `SECTIONS` 内、CubeMX 自动生成段和 `MEMORYMAP` 标记之外放置 Ethernet 布局。RX/TX 描述符分别位于 `0x24000000` / `0x24000100`，RX pool 位于 `0x24000200`，lwIP heap 位于 `0x24005000`、大小 `0x4000`；均位于 `RAM_AXI`，按 32 字节对齐，并包含描述符大小及 pool/heap 重叠断言。`create`、`init` 应用此布局，`generate` 在 CubeMX 完成后恢复布局。`.ld` 仍应纳入版本控制；这是仅限 Board 的修改例外。
+- Board 的 `create`、`init` 和 CubeMX 生成后的 `generate` 还会在根 `CMakeLists.txt` 的有效 `add_executable(${CMAKE_PROJECT_NAME})` 后直接插入 CMake 栈补丁块。该块在 CMake 配置阶段将 `LWIP/Target/ethernetif.c` 的 `INTERFACE_THREAD_STACK_SIZE` 设置为 1024 字节；必须恰有一个定义，否则 `FATAL_ERROR`。仅内容变化时写入，并通过 `CMAKE_CONFIGURE_DEPENDS` 跟踪此源文件，CubeMX 重新生成后，下次构建会重新配置并恢复栈大小，无需手改生成的源文件。此行为仅由根 `stm32tool.toml` 的显式 Board 身份启用，普通 MCU 预设不变。
+- `create --skip-init` 仍生成 Board `.ioc`、元数据、链接布局和 CMake 栈补丁块，但跳过 UserCode、依赖以及通用 C++20/CMake 初始化等其他 `init` 操作。
+- `--skip-generate-user-code` 同时跳过 `app.cpp`、条件生成的 `memory.hpp`、三个 Board Ethernet 文件及 app 补丁；不跳过 Board 链接布局、CMake 栈补丁块或依赖初始化。`generate` 负责 CubeMX 以及 Board 链接布局和栈补丁块，不初始化 UserCode、依赖或通用 C++20/CMake 配置。
 
 ## 自动检查更新
 

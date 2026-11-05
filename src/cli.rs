@@ -24,11 +24,14 @@ pub enum Commands {
     /// 初始化 STM32 CMake 项目
     ///
     /// 默认启用 C++20，生成 CMake 配置时输出兼容性警告；默认 .gitignore 保留 .ld 链接脚本。
+    /// WTR-CoreV2.1 Board 项目另应用专属 Ethernet 文件、app/linker patch、CMake 线程栈修正和默认依赖。
     Init(InitArgs),
 
     /// 创建新的 STM32 CMake 项目
     ///
     /// 默认执行初始化，启用 C++20 并输出兼容性警告；使用 --skip-init 可跳过初始化。
+    /// 交互选择 MCU 或 Board 型号；WTR-CoreV2.1 使用内置板级 IOC。
+    /// Board 的 Ethernet linker patch 和 CMake 线程栈修正不受 --skip-init 影响。
     Create(CreateArgs),
 
     /// 清除生成的代码和构建文件
@@ -39,6 +42,7 @@ pub enum Commands {
     /// 使用 STM32CubeMX 生成 CMake 代码
     ///
     /// 生成时提示 C++20 兼容性；生成后使用 init 应用默认 C++20 配置。
+    /// WTR-CoreV2.1 Board 项目生成后重新应用 Ethernet linker patch 和 CMake 线程栈修正，不执行 init。
     Generate,
 
     /// 更新 stm32tool 到最新版本
@@ -70,7 +74,8 @@ pub struct CreateArgs {
 
 #[derive(Parser, Debug)]
 pub struct InitArgs {
-    /// 跳过生成 UserCode/app.cpp 和 STM32H723VET6 的 memory.hpp
+    /// 跳过生成 UserCode 文件及板级 app patch（app.cpp、memory.hpp、Board 专属文件）
+    /// 不跳过 Board 的 Ethernet linker patch 和 CMake 线程栈修正。
     #[arg(long, default_value_t = false)]
     pub skip_generate_user_code: bool,
 
