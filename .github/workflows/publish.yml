@@ -8,36 +8,42 @@ on:
   workflow_dispatch:
 
 jobs:
-  publish-tauri:
-    permissions:
-      contents: write
+  build:
+    name: Build ${{ matrix.platform.name }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: windows-latest
+        platform:
+          - name: Windows
+            runner: windows-latest
             target: x86_64-pc-windows-msvc
 
-          - platform: ubuntu-latest
+          - name: Linux
+            runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
 
-    runs-on: ${{ matrix.platform }}
+          # macOS 发布 Apple Silicon + Intel 的通用二进制，两个 target 都要装。
+          # macos-latest 当前是 macOS 26 arm64，x86_64 由交叉编译产出。
+          - name: macOS (universal)
+            runner: macos-latest
+            target: aarch64-apple-darwin,x86_64-apple-darwin
+
+    runs-on: ${{ matrix.platform.runner }}
 
     steps:
       - uses: actions/checkout@v4
 
-      #      - name: Install Linux dependencies
-      #        if: runner.os == 'Linux'
-      #        run: |
-      #          sudo apt-get update
-      #          sudo apt-get install -y \
-      #            libglib2.0-dev pkg-config libgtk-3-dev javascriptcoregtk-4.1 \
-      #            libsoup-3.0 webkit2gtk-4.1
-
       - name: Setup Rust
+        if: runner.os != 'macOS'
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.platform.target }}
+
+      - name: Setup Rust (macOS)
+        if: runner.os == 'macOS'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - uses: actions/cache@v4
         with:
@@ -49,10 +55,17 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-
 
 
-      # ---------- 构建 Tauri ----------
-      - name: Build app
+      # ---------- 构建 ----------
+      - name: Build (Windows/Linux)
+        if: runner.os != 'macOS'
         run: |
-          cargo build -r --target ${{ matrix.target }}
+          cargo build -r --target ${{ matrix.platform.target }}
+
+      - name: Build macOS (Apple Silicon + Intel)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build -r --target aarch64-apple-darwin
+          cargo build -r --target x86_64-apple-darwin
 
       # ---------- 打包 artifacts ----------
       - name: Package Linux
@@ -60,7 +73,7 @@ jobs:
         run: |
           VERSION=${GITHUB_REF_NAME}
           mkdir -p artifacts
-          cp target/${{ matrix.target }}/release/stm32tool artifacts/stm32tool-linux-${VERSION}
+          cp target/${{ matrix.platform.target }}/release/stm32tool artifacts/stm32tool-linux-${VERSION}
 
       - name: Package Windows
         if: runner.os == 'Windows'
@@ -74,11 +87,48 @@ jobs:
           
           # copy exe and rename
           $EXE_NAME = "stm32tool-windows-$VERSION.exe"
-          Copy-Item -Path "target/${{ matrix.target }}/release/stm32tool.exe" -Destination "$artifacts/$EXE_NAME" -Force
+          Copy-Item -Path "target/${{ matrix.platform.target }}/release/stm32tool.exe" -Destination "$artifacts/$EXE_NAME" -Force
 
-      # ---------- 上传 Release ----------
+      # 裸二进制是 `stm32tool update` 下载的对象，文件名必须与 src/update.rs 的 asset_name 一致；
+      # 另发一份 tar.gz，浏览器手动下载时保留可执行位。
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          VERSION=${GITHUB_REF_NAME}
+          ASSET="stm32tool-macos-${VERSION}"
+          mkdir -p artifacts
+          lipo -create \
+            target/aarch64-apple-darwin/release/stm32tool \
+            target/x86_64-apple-darwin/release/stm32tool \
+            -output "artifacts/${ASSET}"
+          chmod +x "artifacts/${ASSET}"
+          codesign --force --sign - "artifacts/${ASSET}"
+          lipo -info "artifacts/${ASSET}"
+          tar -czf "artifacts/${ASSET}.tar.gz" -C artifacts "${ASSET}"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: stm32tool-${{ runner.os }}
+          path: artifacts/*
+          if-no-files-found: error
+
+  # 单独一个 job 统一创建 Release：多个构建 job 并发调用 release action 会互相撞车。
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
       - name: Upload Release Assets
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
           generate_release_notes: true

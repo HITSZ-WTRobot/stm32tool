@@ -6,6 +6,18 @@
 
 **Windows 下需要配置环境变量 `STM32CubeMX_PATH` 为 `STM32CubeMX` 的安装路径**
 
+**macOS 下 `generate` 会调用 `PATH` 中的 `stm32cubemx`**，可把 `/Applications/STMicroelectronics/STM32CubeMX.app/Contents/MacOS/STM32CubeMX` 链接为 `/usr/local/bin/stm32cubemx`。
+
+## 安装
+
+从 [GitHub Releases](https://github.com/HITSZ-WTRobot/stm32tool/releases) 下载对应平台的发布包：
+
+- Windows：`stm32tool-windows-<tag>.exe`
+- Linux：`stm32tool-linux-<tag>`
+- macOS（Apple Silicon 与 Intel 通用）：`stm32tool-macos-<tag>`，另附 `stm32tool-macos-<tag>.tar.gz`
+
+macOS 直接下载裸二进制后需要 `chmod +x`，并清除浏览器附加的隔离标记：`xattr -d com.apple.quarantine stm32tool-macos-<tag>`；下载 `.tar.gz` 解压可保留可执行位。已安装的发布版可直接用 `stm32tool update` 更新。
+
 ## 项目结构
 
 - `src/commands/`：各个 CLI 子命令的执行入口，按命令拆分，避免逻辑堆在单文件中。
@@ -87,7 +99,7 @@ stm32tool --no-update-check init      # 仅本次关闭，也可放在子命令�
 
 用户状态不写入工程目录：
 
-- Linux：配置为 `$XDG_CONFIG_HOME/stm32tool/update-check.json`，缓存目录为 `$XDG_CACHE_HOME/stm32tool/`；未设置有效绝对路径时分别回退到 `$HOME/.config`、`$HOME/.cache`。
+- Linux / macOS：配置为 `$XDG_CONFIG_HOME/stm32tool/update-check.json`，缓存目录为 `$XDG_CACHE_HOME/stm32tool/`；未设置有效绝对路径时分别回退到 `$HOME/.config`、`$HOME/.cache`。
 - Windows：配置为 `%APPDATA%\stm32tool\update-check.json`，缓存目录为 `%LOCALAPPDATA%\stm32tool\`。
 - 无法找到有效绝对用户目录、配置损坏或状态读写失败时，自动检查静默跳过；显式配置命令会报告错误。损坏配置可用 `--auto-check on` / `off` 重写。
 

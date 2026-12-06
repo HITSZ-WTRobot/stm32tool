@@ -235,6 +235,7 @@ fn asset_name(os: &str, tag: &str) -> Option<String> {
     match os {
         "windows" => Some(format!("stm32tool-windows-{tag}.exe")),
         "linux" => Some(format!("stm32tool-linux-{tag}")),
+        "macos" => Some(format!("stm32tool-macos-{tag}")),
         _ => None,
     }
 }
@@ -340,7 +341,8 @@ mod tests {
             asset_name("linux", "v0.4.0").as_deref(),
             Some("stm32tool-linux-v0.4.0")
         );
-        assert_eq!(asset_name("macos", "v0.4.0"), None);
+        assert_eq!(asset_name("macos", "v0.4.0").as_deref(), Some("stm32tool-macos-v0.4.0"));
+        assert_eq!(asset_name("freebsd", "v0.4.0"), None);
     }
 
     #[test]

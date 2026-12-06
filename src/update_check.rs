@@ -197,7 +197,7 @@ fn configuration_path() -> Result<PathBuf> {
     let root = absolute_environment_path("XDG_CONFIG_HOME")
         .or_else(|| absolute_environment_path("HOME").map(|home| home.join(".config")));
     root.map(|root| root.join("stm32tool/update-check.json"))
-        .context("cannot locate user configuration: an absolute APPDATA (Windows), or XDG_CONFIG_HOME/HOME (Linux), is required; no project-directory fallback is used")
+        .context("cannot locate user configuration: an absolute APPDATA (Windows), or XDG_CONFIG_HOME/HOME (Linux/macOS), is required; no project-directory fallback is used")
 }
 
 fn cache_directory() -> Result<PathBuf> {
@@ -207,7 +207,7 @@ fn cache_directory() -> Result<PathBuf> {
     let root = absolute_environment_path("XDG_CACHE_HOME")
         .or_else(|| absolute_environment_path("HOME").map(|home| home.join(".cache")));
     root.map(|root| root.join("stm32tool"))
-        .context("cannot locate user cache: an absolute LOCALAPPDATA (Windows), or XDG_CACHE_HOME/HOME (Linux), is required; no project-directory fallback is used")
+        .context("cannot locate user cache: an absolute LOCALAPPDATA (Windows), or XDG_CACHE_HOME/HOME (Linux/macOS), is required; no project-directory fallback is used")
 }
 
 fn unix_time() -> Result<u64> {
